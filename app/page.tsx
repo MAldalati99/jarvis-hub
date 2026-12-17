@@ -7,6 +7,7 @@ import {
   isVoiceOn,
   listVoices,
   planSpeech,
+  premiumStatus,
   setVoiceName,
   setVoiceOn,
   speak,
@@ -78,6 +79,7 @@ export default function Home() {
   const [voices, setVoices] = useState<string[]>([]);
   const [voiceName, setVoiceNameState] = useState("");
   const [canSpeak, setCanSpeak] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState("");
   const finalRef = useRef("");
 
   const load = useCallback(async () => {
@@ -91,9 +93,9 @@ export default function Home() {
   useEffect(() => {
     load();
     setVoiceSupported(!!getRecognition());
+    setCanSpeak(true);
+    setVoiceOnState(isVoiceOn());
     if (voiceAvailable()) {
-      setCanSpeak(true);
-      setVoiceOnState(isVoiceOn());
       const refresh = () => {
         setVoices(listVoices().map((v) => v.name));
         setVoiceNameState(getVoiceName());
@@ -269,11 +271,33 @@ export default function Home() {
         </p>
       </div>
 
-      {voices.length > 0 && (
+      {canSpeak && (
         <details className="card">
           <summary>Jarvis&apos;s voice</summary>
           <div style={{ height: 10 }} />
-          <select
+          <button
+            className="primary"
+            style={{ width: "100%" }}
+            onClick={async () => {
+              setVoiceStatus("Preparing…");
+              await speak("Good evening. Jarvis at your service. How may I help?", true);
+              const { premium, premiumError } = premiumStatus();
+              setVoiceStatus(
+                premium === "on"
+                  ? "Using the ElevenLabs voice."
+                  : premiumError
+                    ? `ElevenLabs problem: ${premiumError} Using the phone voice instead.`
+                    : "Using the phone's built-in voice. Add ELEVENLABS_API_KEY in Vercel for a natural voice.",
+              );
+            }}
+          >
+            ▶ Test voice
+          </button>
+          {voiceStatus && <p className="muted">{voiceStatus}</p>}
+          {voices.length > 0 && (
+            <>
+              <p className="muted" style={{ marginBottom: 6 }}>Backup phone voice (used when ElevenLabs is not available):</p>
+              <select
             value={voiceName}
             onChange={(e) => {
               setVoiceName(e.target.value);
@@ -284,17 +308,8 @@ export default function Home() {
               <option key={v} value={v}>{v}</option>
             ))}
           </select>
-          <div style={{ height: 10 }} />
-          <button
-            className="primary"
-            style={{ width: "100%" }}
-            onClick={() => speak("Good evening. Jarvis at your service. How may I help?", true)}
-          >
-            ▶ Test voice
-          </button>
-          <p className="muted" style={{ marginBottom: 0 }}>
-            British English voices are listed first. Voices come from your phone, so the list differs per device.
-          </p>
+            </>
+          )}
         </details>
       )}
 

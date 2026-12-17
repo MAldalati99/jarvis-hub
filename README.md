@@ -23,6 +23,8 @@ Model tiers: fast = `claude-haiku-5-5`, strong = `claude-opus-5-5`. The planner 
 | `ANTHROPIC_API_KEY` | You |
 | `JARVIS_ACCESS_CODE` | You: the code you type to unlock the app |
 | `DATABASE_URL` | Vercel, when you connect Neon under Storage |
+| `ELEVENLABS_API_KEY` | Optional, you: natural voice. Without it the phone's built-in voice is used |
+| `ELEVENLABS_VOICE_ID` | Optional: another ElevenLabs voice (default "George") |
 | `JARVIS_TIMEZONE` | Optional, defaults to `Asia/Dubai` |
 
 Changing `JARVIS_ACCESS_CODE` signs out every device.

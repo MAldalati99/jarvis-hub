@@ -1,7 +1,7 @@
 "use client";
 
-// Jarvis's spoken replies use the phone's built-in text-to-speech (free, no account).
-// It prefers a calm British English voice; the user can pick another in the Voice menu.
+// Jarvis speaks with ElevenLabs when ELEVENLABS_API_KEY is set in Vercel,
+// otherwise with the phone's built-in text-to-speech (a calm British English voice if available).
 
 const PREFERRED = [
   "Google UK English Male",
@@ -42,12 +42,12 @@ function pickVoice(): SpeechSynthesisVoice | null {
 }
 
 export function isVoiceOn() {
-  return voiceAvailable() && localStorage.getItem(KEY_ON) !== "off";
+  return localStorage.getItem(KEY_ON) !== "off";
 }
 
 export function setVoiceOn(on: boolean) {
   localStorage.setItem(KEY_ON, on ? "on" : "off");
-  if (!on) window.speechSynthesis.cancel();
+  if (!on) stopSpeaking();
 }
 
 export function getVoiceName() {
@@ -58,8 +58,16 @@ export function setVoiceName(name: string) {
   localStorage.setItem(KEY_NAME, name);
 }
 
-export function speak(text: string, force = false) {
-  if (!voiceAvailable() || (!force && !isVoiceOn())) return;
+// Premium voice (ElevenLabs via /api/speak). "unknown" until the first try.
+let premium: "unknown" | "on" | "off" = "unknown";
+let premiumError = "";
+let current: HTMLAudioElement | null = null;
+
+export function premiumStatus() {
+  return { premium, premiumError };
+}
+
+function speakBuiltIn(text: string) {
   const synth = window.speechSynthesis;
   synth.cancel();
   const u = new SpeechSynthesisUtterance(text);
@@ -75,7 +83,45 @@ export function speak(text: string, force = false) {
   synth.speak(u);
 }
 
+async function speakPremium(text: string): Promise<boolean> {
+  if (premium === "off") return false;
+  try {
+    const res = await fetch("/api/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data.error === "no_key") premium = "off";
+      else premiumError = data.error ?? "Premium voice failed.";
+      return false;
+    }
+    premium = "on";
+    premiumError = "";
+    const url = URL.createObjectURL(await res.blob());
+    const audio = new Audio(url);
+    audio.onended = () => URL.revokeObjectURL(url);
+    current = audio;
+    await audio.play();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function speak(text: string, force = false) {
+  if (typeof window === "undefined" || (!force && !isVoiceOn())) return;
+  stopSpeaking();
+  if (await speakPremium(text)) return;
+  if (voiceAvailable()) speakBuiltIn(text);
+}
+
 export function stopSpeaking() {
+  if (current) {
+    current.pause();
+    current = null;
+  }
   if (voiceAvailable()) window.speechSynthesis.cancel();
 }
 
