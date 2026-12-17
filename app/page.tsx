@@ -1,0 +1,249 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type Job = {
+  agent: string;
+  action: string;
+  model_tier: "fast" | "strong";
+  permission_tier: "acts_alone" | "asks_first" | "confirms_with_detail" | "never";
+  reason: string;
+};
+
+type Command = {
+  id: number;
+  text: string;
+  source: "voice" | "text";
+  status: "planning" | "awaiting_approval" | "approved" | "rejected" | "failed";
+  plan: { summary: string; question: string | null; jobs: Job[]; planner_model: string } | null;
+  error: string | null;
+  created_at: string;
+};
+
+const STATUS_LABEL: Record<Command["status"], string> = {
+  planning: "Planning",
+  awaiting_approval: "Waiting for you",
+  approved: "Approved",
+  rejected: "Rejected",
+  failed: "Failed",
+};
+
+const TIER_LABEL: Record<Job["permission_tier"], string> = {
+  acts_alone: "Acts alone",
+  asks_first: "Asks first",
+  confirms_with_detail: "Confirms with detail",
+  never: "Never",
+};
+
+// Minimal typing for the browser's built-in speech recognition (Chrome on Android).
+type Recognition = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  start(): void;
+  stop(): void;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+};
+
+function getRecognition(): Recognition | null {
+  const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+  const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  return Ctor ? new Ctor() : null;
+}
+
+export default function Home() {
+  const [commands, setCommands] = useState<Command[]>([]);
+  const [text, setText] = useState("");
+  const [source, setSource] = useState<"voice" | "text">("text");
+  const [listening, setListening] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [voiceSupported, setVoiceSupported] = useState(true);
+  const recRef = useRef<Recognition | null>(null);
+  const finalRef = useRef("");
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/commands");
+    if (res.status === 401) return (window.location.href = "/login");
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) setCommands(data.commands);
+    else setError(data.error ?? "Could not load commands.");
+  }, []);
+
+  useEffect(() => {
+    load();
+    setVoiceSupported(!!getRecognition());
+  }, [load]);
+
+  function startTalking() {
+    if (listening || busy) return;
+    const rec = getRecognition();
+    if (!rec) return setVoiceSupported(false);
+    finalRef.current = "";
+    rec.lang = "en-US";
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) finalRef.current += r[0].transcript + " ";
+        else interim += r[0].transcript;
+      }
+      setText((finalRef.current + interim).trim());
+    };
+    rec.onerror = (e) => {
+      if (e.error === "not-allowed") setError("Allow microphone access for this site to use voice.");
+      else if (e.error !== "no-speech" && e.error !== "aborted") setError(`Voice error: ${e.error}`);
+    };
+    rec.onend = () => setListening(false);
+    recRef.current = rec;
+    setError("");
+    setSource("voice");
+    setListening(true);
+    rec.start();
+  }
+
+  function stopTalking() {
+    recRef.current?.stop();
+  }
+
+  async function submit() {
+    const t = text.trim();
+    if (!t) return;
+    setBusy(true);
+    setError("");
+    const res = await fetch("/api/commands", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: t, source }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setText("");
+      setSource("text");
+      setCommands((cs) => [data.command, ...cs.filter((c) => c.id !== data.command.id)]);
+    } else {
+      setError(data.error ?? "Something went wrong.");
+    }
+    setBusy(false);
+  }
+
+  async function decide(id: number, decision: "approved" | "rejected") {
+    const res = await fetch(`/api/commands/${id}/decision`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) setCommands((cs) => cs.map((c) => (c.id === id ? data.command : c)));
+    else setError(data.error ?? "Could not save your decision.");
+  }
+
+  async function logout() {
+    await fetch("/api/logout", { method: "POST" });
+    window.location.href = "/login";
+  }
+
+  return (
+    <main>
+      <header className="top">
+        <h1>
+          Jarvis<span className="badge-test">TEST</span>
+        </h1>
+        <nav>
+          <Link href="/usage">Tokens</Link>
+          <button className="linkbtn" onClick={logout}>Lock</button>
+        </nav>
+      </header>
+
+      {voiceSupported ? (
+        <button
+          className={`talk ${listening ? "on" : ""}`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            startTalking();
+          }}
+          onPointerUp={stopTalking}
+          onPointerLeave={stopTalking}
+          onPointerCancel={stopTalking}
+          onContextMenu={(e) => e.preventDefault()}
+          disabled={busy}
+        >
+          {listening ? "Listening… release to stop" : "Hold to talk"}
+        </button>
+      ) : (
+        <p className="muted">Voice is not available in this browser. Use Chrome on Android, or type below.</p>
+      )}
+
+      <div className="card">
+        <textarea
+          rows={3}
+          placeholder="Or type a command, e.g. “Check today’s tender emails and draft replies”"
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setSource("text");
+          }}
+        />
+        <div style={{ height: 10 }} />
+        <div className="row">
+          <button className="primary" onClick={submit} disabled={busy || listening || !text.trim()} style={{ flex: 1 }}>
+            {busy ? "Planning…" : "Make a plan"}
+          </button>
+        </div>
+        {error && <p className="error">{error}</p>}
+        <p className="muted" style={{ marginBottom: 0 }}>
+          Test version: approving a plan only records your decision. Nothing is executed.
+        </p>
+      </div>
+
+      {commands.length === 0 && <p className="muted">No commands yet.</p>}
+
+      {commands.map((c) => (
+        <div className="card" key={c.id}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <span className="muted">
+              #{c.id} · {c.source === "voice" ? "🎙 voice" : "⌨ text"} ·{" "}
+              {new Date(c.created_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}
+            </span>
+            <span className={`status ${c.status}`}>{STATUS_LABEL[c.status]}</span>
+          </div>
+          <p style={{ margin: "8px 0" }}>“{c.text}”</p>
+
+          {c.error && <p className="error">{c.error}</p>}
+
+          {c.plan && (
+            <>
+              <p style={{ margin: "8px 0", fontWeight: 600 }}>{c.plan.summary}</p>
+              {c.plan.question && (
+                <p style={{ color: "var(--warn)", margin: "8px 0" }}>❓ {c.plan.question}</p>
+              )}
+              {c.plan.jobs.map((j, i) => (
+                <div className="job" key={i}>
+                  <div className="head">
+                    <span className="chip agent">{j.agent}</span>
+                    <span className={`chip ${j.model_tier}`}>{j.model_tier}</span>
+                    <span className={`chip ${j.permission_tier}`}>{TIER_LABEL[j.permission_tier]}</span>
+                  </div>
+                  <div>{j.action}</div>
+                  <div className="muted">{j.reason}</div>
+                </div>
+              ))}
+            </>
+          )}
+
+          {c.status === "awaiting_approval" && (
+            <div className="row" style={{ marginTop: 12 }}>
+              <button className="bad" onClick={() => decide(c.id, "rejected")}>Reject</button>
+              <button className="ok" onClick={() => decide(c.id, "approved")}>Approve</button>
+            </div>
+          )}
+        </div>
+      ))}
+    </main>
+  );
+}

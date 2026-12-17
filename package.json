@@ -1,0 +1,35 @@
+{
+  "name": "jarvis-hub",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MAldalati99/jarvis-hub.git"
+  },
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/MAldalati99/jarvis-hub/issues"
+  },
+  "homepage": "https://github.com/MAldalati99/jarvis-hub#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "@neondatabase/serverless": "^1.2.2",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  },
+  "private": true
+}
