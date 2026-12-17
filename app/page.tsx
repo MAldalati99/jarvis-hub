@@ -104,14 +104,28 @@ export default function Home() {
     }
   }, [load]);
 
+  const heardRef = useRef("");
+  const silenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const maxTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function clearTimers() {
+    if (silenceTimer.current) clearTimeout(silenceTimer.current);
+    if (maxTimer.current) clearTimeout(maxTimer.current);
+    silenceTimer.current = maxTimer.current = null;
+  }
+
+  // Tap once and speak. Listening ends by itself when you pause,
+  // then the command is sent automatically.
   function startTalking() {
     if (listening || busy) return;
     const rec = getRecognition();
     if (!rec) return setVoiceSupported(false);
     stopSpeaking();
     finalRef.current = "";
+    heardRef.current = "";
+    setText("");
     rec.lang = "en-US";
-    rec.continuous = true;
+    rec.continuous = false; // the phone ends the session when you stop talking
     rec.interimResults = true;
     rec.onresult = (e) => {
       let interim = "";
@@ -120,17 +134,29 @@ export default function Home() {
         if (r.isFinal) finalRef.current += r[0].transcript + " ";
         else interim += r[0].transcript;
       }
-      setText((finalRef.current + interim).trim());
+      heardRef.current = (finalRef.current + interim).trim();
+      setText(heardRef.current);
+      // Backup end-of-speech: 2 seconds with no new words.
+      if (silenceTimer.current) clearTimeout(silenceTimer.current);
+      silenceTimer.current = setTimeout(() => rec.stop(), 2000);
     };
     rec.onerror = (e) => {
       if (e.error === "not-allowed") setError("Allow microphone access for this site to use voice.");
-      else if (e.error !== "no-speech" && e.error !== "aborted") setError(`Voice error: ${e.error}`);
+      else if (e.error === "no-speech") setError("I didn't hear anything. Tap and try again.");
+      else if (e.error !== "aborted") setError(`Voice error: ${e.error}`);
     };
-    rec.onend = () => setListening(false);
+    rec.onend = () => {
+      clearTimers();
+      setListening(false);
+      const heard = heardRef.current.trim();
+      if (heard) submit({ text: heard, source: "voice" });
+    };
     recRef.current = rec;
     setError("");
     setSource("voice");
     setListening(true);
+    // Safety net: never listen longer than 20 seconds.
+    maxTimer.current = setTimeout(() => rec.stop(), 20000);
     rec.start();
   }
 
@@ -138,15 +164,16 @@ export default function Home() {
     recRef.current?.stop();
   }
 
-  async function submit() {
-    const t = text.trim();
+  async function submit(spoken?: { text: string; source: "voice" }) {
+    const t = (spoken?.text ?? text).trim();
+    const src = spoken?.source ?? source;
     if (!t) return;
     setBusy(true);
     setError("");
     const res = await fetch("/api/commands", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: t, source }),
+      body: JSON.stringify({ text: t, source: src }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -211,17 +238,10 @@ export default function Home() {
       {voiceSupported ? (
         <button
           className={`talk ${listening ? "on" : ""}`}
-          onPointerDown={(e) => {
-            e.preventDefault();
-            startTalking();
-          }}
-          onPointerUp={stopTalking}
-          onPointerLeave={stopTalking}
-          onPointerCancel={stopTalking}
-          onContextMenu={(e) => e.preventDefault()}
+          onClick={() => (listening ? stopTalking() : startTalking())}
           disabled={busy}
         >
-          {listening ? "Listening… release to stop" : "Hold to talk"}
+          {busy ? "Thinking…" : listening ? "Listening… (tap to finish)" : "🎙 Tap to talk"}
         </button>
       ) : (
         <p className="muted">Voice is not available in this browser. Use Chrome on Android, or type below.</p>
@@ -239,7 +259,7 @@ export default function Home() {
         />
         <div style={{ height: 10 }} />
         <div className="row">
-          <button className="primary" onClick={submit} disabled={busy || listening || !text.trim()} style={{ flex: 1 }}>
+          <button className="primary" onClick={() => submit()} disabled={busy || listening || !text.trim()} style={{ flex: 1 }}>
             {busy ? "Planning…" : "Make a plan"}
           </button>
         </div>
