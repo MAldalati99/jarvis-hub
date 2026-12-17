@@ -2,6 +2,17 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  getVoiceName,
+  isVoiceOn,
+  listVoices,
+  planSpeech,
+  setVoiceName,
+  setVoiceOn,
+  speak,
+  stopSpeaking,
+  voiceAvailable,
+} from "./voice";
 
 type Job = {
   agent: string;
@@ -63,6 +74,10 @@ export default function Home() {
   const [error, setError] = useState("");
   const [voiceSupported, setVoiceSupported] = useState(true);
   const recRef = useRef<Recognition | null>(null);
+  const [voiceOn, setVoiceOnState] = useState(false);
+  const [voices, setVoices] = useState<string[]>([]);
+  const [voiceName, setVoiceNameState] = useState("");
+  const [canSpeak, setCanSpeak] = useState(false);
   const finalRef = useRef("");
 
   const load = useCallback(async () => {
@@ -76,12 +91,24 @@ export default function Home() {
   useEffect(() => {
     load();
     setVoiceSupported(!!getRecognition());
+    if (voiceAvailable()) {
+      setCanSpeak(true);
+      setVoiceOnState(isVoiceOn());
+      const refresh = () => {
+        setVoices(listVoices().map((v) => v.name));
+        setVoiceNameState(getVoiceName());
+      };
+      refresh();
+      window.speechSynthesis.addEventListener("voiceschanged", refresh);
+      return () => window.speechSynthesis.removeEventListener("voiceschanged", refresh);
+    }
   }, [load]);
 
   function startTalking() {
     if (listening || busy) return;
     const rec = getRecognition();
     if (!rec) return setVoiceSupported(false);
+    stopSpeaking();
     finalRef.current = "";
     rec.lang = "en-US";
     rec.continuous = true;
@@ -126,6 +153,8 @@ export default function Home() {
       setText("");
       setSource("text");
       setCommands((cs) => [data.command, ...cs.filter((c) => c.id !== data.command.id)]);
+      if (data.command.plan) speak(planSpeech(data.command.plan));
+      else if (data.command.error) speak("My apologies. I couldn't prepare a plan for that.");
     } else {
       setError(data.error ?? "Something went wrong.");
     }
@@ -139,7 +168,14 @@ export default function Home() {
       body: JSON.stringify({ decision }),
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) setCommands((cs) => cs.map((c) => (c.id === id ? data.command : c)));
+    if (res.ok) {
+      setCommands((cs) => cs.map((c) => (c.id === id ? data.command : c)));
+      speak(
+        decision === "approved"
+          ? "Approved. As this is the test version, nothing will be carried out."
+          : "Understood. I've set that plan aside.",
+      );
+    }
     else setError(data.error ?? "Could not save your decision.");
   }
 
@@ -155,6 +191,18 @@ export default function Home() {
           Jarvis<span className="badge-test">TEST</span>
         </h1>
         <nav>
+          {canSpeak && (
+            <button
+              className="linkbtn"
+              aria-label={voiceOn ? "Mute Jarvis" : "Unmute Jarvis"}
+              onClick={() => {
+                setVoiceOn(!voiceOn);
+                setVoiceOnState(!voiceOn);
+              }}
+            >
+              {voiceOn ? "🔊" : "🔇"}
+            </button>
+          )}
           <Link href="/usage">Tokens</Link>
           <button className="linkbtn" onClick={logout}>Lock</button>
         </nav>
@@ -200,6 +248,35 @@ export default function Home() {
           Test version: approving a plan only records your decision. Nothing is executed.
         </p>
       </div>
+
+      {voices.length > 0 && (
+        <details className="card">
+          <summary>Jarvis&apos;s voice</summary>
+          <div style={{ height: 10 }} />
+          <select
+            value={voiceName}
+            onChange={(e) => {
+              setVoiceName(e.target.value);
+              setVoiceNameState(e.target.value);
+            }}
+          >
+            {voices.map((v) => (
+              <option key={v} value={v}>{v}</option>
+            ))}
+          </select>
+          <div style={{ height: 10 }} />
+          <button
+            className="primary"
+            style={{ width: "100%" }}
+            onClick={() => speak("Good evening. Jarvis at your service. How may I help?", true)}
+          >
+            ▶ Test voice
+          </button>
+          <p className="muted" style={{ marginBottom: 0 }}>
+            British English voices are listed first. Voices come from your phone, so the list differs per device.
+          </p>
+        </details>
+      )}
 
       {commands.length === 0 && <p className="muted">No commands yet.</p>}
 
